@@ -1,0 +1,312 @@
+{
+  "plan": {
+    "question": "校园反射涂层能否降温，能否推及长期室内舒适度？",
+    "scope": "虚构校园九份材料，按天气分层，涂层减普通屋面，单位 °C。",
+    "inclusion": "午间屋面同天气实测对照",
+    "exclusion": "无对照、无现场温差或非目标终点",
+    "subquestions": [
+      {
+        "id": "Q1",
+        "question": "哪些记录有现场对照？",
+        "target": "试验设计与筛选",
+        "queries": [
+          "屋面",
+          "涂层"
+        ],
+        "depends_on": [],
+        "stop": "全库逐行扫描，逐条复核候选与未命中记录"
+      },
+      {
+        "id": "Q2",
+        "question": "晴天温差方向？",
+        "target": "午间温差 °C",
+        "queries": [
+          "晴天",
+          "涂层"
+        ],
+        "depends_on": [
+          "Q1"
+        ],
+        "stop": "全库逐行扫描，逐条复核候选与未命中记录"
+      },
+      {
+        "id": "Q3",
+        "question": "雨后温差方向？",
+        "target": "午间温差 °C",
+        "queries": [
+          "雨后",
+          "屋面"
+        ],
+        "depends_on": [
+          "Q1"
+        ],
+        "stop": "全库逐行扫描，逐条复核候选与未命中记录"
+      },
+      {
+        "id": "Q4",
+        "question": "长期室内效果可推断吗？",
+        "target": "室内舒适度随访",
+        "queries": [
+          "室内",
+          "涂层"
+        ],
+        "depends_on": [
+          "Q2",
+          "Q3"
+        ],
+        "stop": "全库逐行扫描，逐条复核候选与未命中记录"
+      }
+    ],
+    "prospective_protocol": [
+      {
+        "database": "拟建校园试验库",
+        "query": "屋面 AND 涂层 AND 室内",
+        "window": "下一完整学年",
+        "stop": "穷尽同期对照并按楼栋去重",
+        "executed": false
+      }
+    ]
+  },
+  "payload": {
+    "screening": [
+      {
+        "record_id": "R01",
+        "anchor": "S01:p1:l2",
+        "quote": "晴天涂层比普通屋面低 3 °C，午间测量两天。",
+        "decision": "include",
+        "reason": "同天气午间现场温差对照",
+        "design": "现场对照",
+        "population": "东楼",
+        "outcome": "午间屋面温差 °C",
+        "finding": "晴天涂层比普通屋面低 3 °C，午间测量两天。",
+        "bias": "短期，未说明随机分配"
+      },
+      {
+        "record_id": "R02",
+        "anchor": "S02:p1:l2",
+        "quote": "雨后涂层比普通屋面高 1 °C，午间仅测一天。",
+        "decision": "include",
+        "reason": "同天气午间现场温差对照",
+        "design": "现场对照",
+        "population": "西楼",
+        "outcome": "午间屋面温差 °C",
+        "finding": "雨后涂层比普通屋面高 1 °C，午间仅测一天。",
+        "bias": "短期，未说明随机分配"
+      },
+      {
+        "record_id": "R03",
+        "anchor": "S03:p1:l2",
+        "quote": "晴天涂层比普通屋面低 2 °C，午间测量三天。",
+        "decision": "include",
+        "reason": "同天气午间现场温差对照",
+        "design": "现场对照",
+        "population": "北楼",
+        "outcome": "午间屋面温差 °C",
+        "finding": "晴天涂层比普通屋面低 2 °C，午间测量三天。",
+        "bias": "短期，未说明随机分配"
+      },
+      {
+        "record_id": "R04",
+        "anchor": "S04:p1:l2",
+        "quote": "雨后涂层与普通屋面温差为 0 °C，午间仅测一天。",
+        "decision": "include",
+        "reason": "同天气午间现场温差对照",
+        "design": "现场对照",
+        "population": "南楼",
+        "outcome": "午间屋面温差 °C",
+        "finding": "雨后涂层与普通屋面温差为 0 °C，午间仅测一天。",
+        "bias": "短期，未说明随机分配"
+      },
+      {
+        "record_id": "R05",
+        "anchor": "S05:p1:l2",
+        "quote": "车棚只有普通屋面，无涂层对照。",
+        "decision": "exclude",
+        "reason": "车棚只有普通屋面，无涂层对照。"
+      },
+      {
+        "record_id": "R06",
+        "anchor": "S06:p1:l2",
+        "quote": "模型预测晴天降温，未开展屋面实测。",
+        "decision": "exclude",
+        "reason": "模型预测晴天降温，未开展屋面实测。"
+      },
+      {
+        "record_id": "R07",
+        "anchor": "S07:p1:l2",
+        "quote": "室内舒适度问卷仅覆盖一天，未记录屋面类型。",
+        "decision": "exclude",
+        "reason": "室内舒适度问卷仅覆盖一天，未记录屋面类型。"
+      },
+      {
+        "record_id": "R08",
+        "anchor": "S08:p1:l2",
+        "quote": "老化试验仅测涂层反射率，无屋面温度。",
+        "decision": "exclude",
+        "reason": "老化试验仅测涂层反射率，无屋面温度。"
+      },
+      {
+        "record_id": "R09",
+        "anchor": "S09:p1:l2",
+        "quote": "晴天涂层比普通屋面低 1 °C，午间仅测一天。",
+        "decision": "include",
+        "reason": "同天气午间现场温差对照",
+        "design": "现场对照",
+        "population": "教学",
+        "outcome": "午间屋面温差 °C",
+        "finding": "晴天涂层比普通屋面低 1 °C，午间仅测一天。",
+        "bias": "短期，未说明随机分配"
+      },
+      {
+        "record_id": "R10",
+        "decision": "duplicate",
+        "duplicate_of": "R01",
+        "reason": "同一东楼文件，按正文 2024 和 demo1 纠正 R01 标签"
+      }
+    ],
+    "claims": [
+      {
+        "id": "C01",
+        "subquestion": "Q1",
+        "text": "五份独立文件报告有普通屋面对照的午间测量。",
+        "citations": [
+          {
+            "record_id": "R01",
+            "anchor": "S01:p1:l2",
+            "quote": "晴天涂层比普通屋面低 3 °C，午间测量两天。"
+          },
+          {
+            "record_id": "R02",
+            "anchor": "S02:p1:l2",
+            "quote": "雨后涂层比普通屋面高 1 °C，午间仅测一天。"
+          },
+          {
+            "record_id": "R03",
+            "anchor": "S03:p1:l2",
+            "quote": "晴天涂层比普通屋面低 2 °C，午间测量三天。"
+          },
+          {
+            "record_id": "R04",
+            "anchor": "S04:p1:l2",
+            "quote": "雨后涂层与普通屋面温差为 0 °C，午间仅测一天。"
+          },
+          {
+            "record_id": "R09",
+            "anchor": "S09:p1:l2",
+            "quote": "晴天涂层比普通屋面低 1 °C，午间仅测一天。"
+          }
+        ],
+        "kind": "fact",
+        "strength": "moderate",
+        "rationale": "逐份核对后按文件去重，楼栋独立性未验证",
+        "boundary": "仅限所列楼栋、天气与测量日"
+      },
+      {
+        "id": "C02",
+        "subquestion": "Q2",
+        "text": "晴天三栋楼报告降温 1 至 3 °C。",
+        "citations": [
+          {
+            "record_id": "R01",
+            "anchor": "S01:p1:l2",
+            "quote": "晴天涂层比普通屋面低 3 °C，午间测量两天。"
+          },
+          {
+            "record_id": "R03",
+            "anchor": "S03:p1:l2",
+            "quote": "晴天涂层比普通屋面低 2 °C，午间测量三天。"
+          },
+          {
+            "record_id": "R09",
+            "anchor": "S09:p1:l2",
+            "quote": "晴天涂层比普通屋面低 1 °C，午间仅测一天。"
+          }
+        ],
+        "kind": "fact",
+        "strength": "moderate",
+        "rationale": "方向一致，只有一至三天记录",
+        "boundary": "仅限所列楼栋、天气与测量日"
+      },
+      {
+        "id": "C03",
+        "subquestion": "Q3",
+        "text": "雨后两栋分别升温 1 °C 和无温差。",
+        "citations": [
+          {
+            "record_id": "R02",
+            "anchor": "S02:p1:l2",
+            "quote": "雨后涂层比普通屋面高 1 °C，午间仅测一天。"
+          },
+          {
+            "record_id": "R04",
+            "anchor": "S04:p1:l2",
+            "quote": "雨后涂层与普通屋面温差为 0 °C，午间仅测一天。"
+          }
+        ],
+        "kind": "fact",
+        "strength": "low",
+        "rationale": "每栋仅一天，不估计平均效应",
+        "boundary": "仅限所列楼栋、天气与测量日"
+      },
+      {
+        "id": "C04",
+        "subquestion": "Q4",
+        "text": "短期屋面温差无法确定长期室内舒适度变化。",
+        "citations": [
+          {
+            "record_id": "R01",
+            "anchor": "S01:p1:l2",
+            "quote": "晴天涂层比普通屋面低 3 °C，午间测量两天。"
+          },
+          {
+            "record_id": "R02",
+            "anchor": "S02:p1:l2",
+            "quote": "雨后涂层比普通屋面高 1 °C，午间仅测一天。"
+          }
+        ],
+        "kind": "unknown",
+        "strength": "low",
+        "rationale": "终点不同，且跨天气方向不稳定",
+        "boundary": "仅限所列楼栋、天气与测量日"
+      }
+    ],
+    "conflicts": [
+      {
+        "id": "CF01",
+        "left": "C02",
+        "right": "C03",
+        "difference": "晴天降温，雨后持平或升温",
+        "explanation": "含水状态可能修饰效应，但楼栋与天气混杂",
+        "adjudication": "保留分层结果，不合并估计",
+        "residual": "缺同楼跨天气重复测量"
+      }
+    ],
+    "gaps": [
+      {
+        "id": "G01",
+        "subquestion": "Q4",
+        "query": "室内",
+        "exclusion": {
+          "record_id": "R07",
+          "anchor": "S07:p1:l2",
+          "quote": "室内舒适度问卷仅覆盖一天，未记录屋面类型。"
+        },
+        "missing": "无屋面类型关联的长期室内随访",
+        "next_test": "同楼配对跨季记录室内温湿度与盲评问卷",
+        "boundary": "仅限九份虚构材料"
+      }
+    ],
+    "synthesis": "晴天观察到短期降温，雨后未复现。先补测室内终点，再决定是否扩建。",
+    "uncertainty": [
+      "天气与楼栋混杂，未报告方差或长期结局。",
+      "R01 标签来自参考区，按正文记录年份及 DOI。"
+    ],
+    "contract_values": {
+      "decision": {
+        "recommendation": "仅开展配对验证",
+        "constraint": "控制天气与楼栋，禁止直接外推"
+      }
+    }
+  },
+  "report": "# 反射涂层的证据边界\n\n晴天观察到短期降温，雨后未复现。先补测室内终点，再决定是否扩建。\n\n拟在同一楼栋按天气匹配午间观测，跨季同步测室内终点。若雨后方向仍反转，保留分层建议。"
+}

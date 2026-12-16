@@ -1,0 +1,121 @@
+{
+  "case_id": "synthetic-roofs",
+  "records": [
+    {
+      "record_id": "R01",
+      "source_id": "S01",
+      "year": 1998,
+      "doi": "10.5555/ref"
+    },
+    {
+      "record_id": "R02",
+      "source_id": "S02",
+      "year": 2024,
+      "doi": "10.1234/demo2"
+    },
+    {
+      "record_id": "R03",
+      "source_id": "S03",
+      "year": 2024,
+      "doi": "10.1234/demo3"
+    },
+    {
+      "record_id": "R04",
+      "source_id": "S04",
+      "year": 2024,
+      "doi": "10.1234/demo4"
+    },
+    {
+      "record_id": "R05",
+      "source_id": "S05",
+      "year": 2024,
+      "doi": "10.1234/demo5"
+    },
+    {
+      "record_id": "R06",
+      "source_id": "S06",
+      "year": 2024,
+      "doi": "10.1234/demo6"
+    },
+    {
+      "record_id": "R07",
+      "source_id": "S07",
+      "year": 2024,
+      "doi": "10.1234/demo7"
+    },
+    {
+      "record_id": "R08",
+      "source_id": "S08",
+      "year": 2024,
+      "doi": "10.1234/demo8"
+    },
+    {
+      "record_id": "R09",
+      "source_id": "S09",
+      "year": 2024,
+      "doi": "10.1234/demo9"
+    },
+    {
+      "record_id": "R10",
+      "source_id": "S01",
+      "year": 2024,
+      "doi": "10.1234/demo1"
+    }
+  ],
+  "output_contract": {
+    "result.json": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "partial"
+            ]
+          },
+          "decision": {
+            "type": "object",
+            "required": [
+              "recommendation",
+              "constraint"
+            ],
+            "properties": {
+              "recommendation": {
+                "type": "string"
+              },
+              "constraint": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "future_estimate": {
+            "type": "number",
+            "nullable": true
+          },
+          "optional_note": {
+            "type": "string"
+          },
+          "main_result": {
+            "type": "string"
+          },
+          "evidence_matrix": {
+            "type": "array",
+            "minItems": 10
+          }
+        },
+        "required": [
+          "case_id",
+          "status",
+          "main_result",
+          "decision",
+          "future_estimate",
+          "evidence_matrix"
+        ]
+      }
+    }
+  }
+}

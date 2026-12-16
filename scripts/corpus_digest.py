@@ -1,0 +1,167 @@
+"""Inventory real files first. Keep source identity distinct from screening units."""
+import re
+from common import (parser, run, read, write, extract, segments, sha, issues,
+                    fingerprint, contract, unique, dumps, set_status)
+
+SUPPORTED = ".pdf .md .txt .json .jsonl .yaml .yml .csv .tsv .html .xml .bib .ris .rst .tex".split()
+
+
+def inventory(case, names):
+    result = []
+    for name, value in case.items():
+        if name not in names:
+            continue
+        if isinstance(value, dict):
+            value = [dict(v, _key=k) if isinstance(v, dict) else {"path": v, "_key": k}
+                     for k, v in value.items()]
+        if isinstance(value, list):
+            result.extend(x if isinstance(x, dict) else {"path": str(x)} for x in value)
+    return result
+
+
+def metadata(rows):
+    body = "\n".join(x["text"] for x in rows if not x["in_references"])
+    return dict(years=unique(re.findall(r"\b(?:19|20)\d{2}\b", body)),
+                dois=unique(m.rstrip(".,;)") for m in re.findall(r"10\.\d{4,9}/[-._;()/:\w]+", body, re.I)))
+
+
+def main(a, log):
+    root = a.input.resolve()
+    case = read(root / "case.json", {})
+    cid = case.get("case_id", case.get("id", root.name))
+    notes, errors, sources, records, conflicts = [], [], {}, [], []
+    schema = contract(case.get("output_contract"), notes)
+
+    def early_fields(obj):
+        if schema.get("additionalProperties") is not False:
+            return obj
+        return {k: v for k, v in obj.items() if k in schema["properties"] or k == "case_id"}
+
+    early = dict(case_id=cid, sources=[], uncertainty=["Inventory pending"],
+                 change_records=["Started inventory"])
+    set_status(early, schema, partial=True)
+    target = a.output / "result.json"
+    if not target.exists():
+        write(target, early_fields(early))
+    declared = inventory(case, {"sources", "materials", "documents", "papers", "files",
+                                "studies", "articles", "items", "corpus"})
+    entries = inventory(case, {"records", "literature_records", "screening_records"})
+
+    def material_path(row):
+        name = next((row[k] for k in ("path", "file", "file_path", "filename", "source_path")
+                     if row.get(k)), "")
+        return str(name).removeprefix("/input/").removeprefix("./")
+
+    paths = {}
+    for row in declared + entries:
+        name = material_path(row)
+        if name:
+            paths.setdefault(name, row)
+
+    def add(sid, name, body, backend, digest):
+        sid = re.sub(r"[^\w.-]", "_", str(sid))
+        if sid in sources:
+            original = sid
+            base = f"{sid}_{digest[:8]}"
+            sid = base
+            suffix = 2
+            while sid in sources:
+                sid = f"{base}_{suffix}"
+                suffix += 1
+            notes.append(f"Ambiguous source ID {original} for {name}, assigned {sid}")
+        rows = list(segments(sid, body))
+        if not rows:
+            errors.append(f"{name}: material unavailable or unreadable")
+        sources[sid] = dict(source_id=sid, path=name, backend=backend, sha256=digest,
+                            segments=rows, **metadata(rows))
+        return sid
+
+    for path in sorted(root.rglob("*")):
+        name = str(path.relative_to(root))
+        if name in ("case.json", "task.md") or path.is_dir():
+            continue
+        if path.is_symlink() or root not in path.resolve().parents:
+            notes.append("Skipped link " + name)
+            continue
+        if path.suffix.lower() not in SUPPORTED or path.name.startswith("."):
+            (errors if name in paths else notes).append("Skipped attachment " + name)
+            continue
+        row = paths.get(name, paths.get(path.name, {}))
+        sid = row.get("source_id") or row.get("_key") or row.get("id") or path.stem
+        try:
+            body, backend = extract(path, log)
+            digest = sha(path.read_bytes())
+            if backend == "gb18030":
+                notes.append(name + ": decoded GB18030, visually verify")
+        except (OSError, ValueError) as exc:
+            errors.append(f"{name}: {exc}")
+            body, backend, digest = "", "failed", ""
+        add(sid, name, body, backend, digest)
+
+    paths_by_name = {src["path"]: sid for sid, src in sources.items()}
+
+    def resolve(row):
+        sid = str(row.get("source_id") or row.get("source") or row.get("_key") or row.get("id") or "")
+        name = material_path(row)
+        if name in paths_by_name:
+            return paths_by_name[name]
+        if sid in sources:
+            return sid
+        candidates = [k for k, src in sources.items()
+                      if name and name in (src["path"], src["path"].split("/")[-1])]
+        return candidates[0] if len(candidates) == 1 else sid
+
+    embedded = {}
+    for i, row in enumerate(declared + entries, 1):
+        sid = resolve(row) or row.get("record_id") or f"embedded{i}"
+        body = row.get("full_text") or row.get("text") or row.get("content") or row.get("abstract")
+        if body and sid not in sources:
+            embedded[id(row)] = add(sid, "case.json#" + str(sid), str(body), "embedded", fingerprint(row))
+        elif row in declared and sid not in sources and not body:
+            errors.append("Missing declared material " + str(sid))
+
+    # In a single-list manifest each declaration is also a screening record.
+    entries = entries or declared
+    for i, row in enumerate(entries, 1):
+        sid = embedded.get(id(row)) or resolve(row)
+        rid = str(row.get("record_id") or row.get("id") or row.get("_key") or f"R{i:02d}")
+        records.append(dict(record_id=rid, source_id=sid, metadata=row))
+        if sid not in sources:
+            errors.append(f"{rid}: unresolved source {sid}")
+            continue
+        source = sources[sid]
+        for field in ("year", "doi"):
+            values = source[field+"s"]
+            label = row.get(field)
+            if label and values and str(label).lower() not in [v.lower() for v in values]:
+                conflicts.append(dict(record_id=rid, field=field, label=label, body_candidates=values))
+    seen = {r["source_id"] for r in records}
+    for sid in sources.keys():
+        if sid not in seen:
+            records.append(dict(record_id="R_"+sid, source_id=sid, metadata={}))
+    if not sources:
+        errors.append("No source material")
+    if len({r["record_id"] for r in records}) != len(records):
+        errors.append("Duplicate record IDs")
+    notes.extend("Verify metadata against body: " + str(x) for x in conflicts)
+    task = root / "task.md"
+    data = dict(case_id=cid, case_sha256=fingerprint(case), schema=schema, sources=sources,
+                task_sha256=sha(task.read_bytes()) if task.is_file() else None,
+                records=records, conflicts=conflicts, **issues(errors, notes))
+    write(a.work / "corpus_digest.json", data)
+    summary = [f"# {cid} · {len(sources)} sources / {len(records)} records",
+               *[f"- {k} {v['path']} ({len(v['segments'])} lines) {v['years']} {v['dois']}"
+                 for k, v in sources.items()],
+               *[r["record_id"]+" → "+r["source_id"] for r in records],
+               "## Blocking", *errors, "## Review", *notes, "## Contract", dumps(schema)]
+    write(a.work / "corpus_summary.md", "\n".join(summary)+"\n")
+    if read(target) == early_fields(early):
+        early.update(sources=list(sources), uncertainty=errors+notes+["Synthesis pending"],
+                     change_records=["Inventory complete"], **issues(errors, notes))
+        write(target, early_fields(early))
+    return dict(sources=len(sources), records=len(records), digest=fingerprint(data),
+                **issues(errors, notes)), 2 if errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run(main, parser(__doc__).parse_args()))
