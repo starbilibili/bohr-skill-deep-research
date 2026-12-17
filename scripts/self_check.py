@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ALLOWED = ".md .py .txt .json .jsonl .tsv .csv".split()
+ALLOWED = ".md .py .txt .json .csv".split()
 HOST_PATH = re.compile(r"/(?:Users|home)/" + "|" + "C:" + chr(92) * 2 + r"|\.\./\.\./")
 SECRET = re.compile(
     r"sk-[a-zA-Z0-9_-]{20,}|gh[pousr]_[a-zA-Z0-9]{20,}|AKIA[A-Z0-9]{16}"
@@ -54,9 +54,6 @@ def scan_package(pkg, tmp, checks):
         assert not SECRET.search(body), f"secret-like text in {path.name}"
         if path.suffix == ".json":
             json.loads(body)
-        elif path.suffix == ".jsonl":
-            for line in body.splitlines():
-                json.loads(line)
         elif path.suffix == ".py":
             py_compile.compile(str(path), cfile=str(tmp / f"c{i}.pyc"), doraise=True)
     checks["files"] = len(files)

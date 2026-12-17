@@ -42,9 +42,9 @@
     },
     {
       "source_id": "S04",
-      "path": "sources/S04.tsv",
+      "path": "sources/S04.csv",
       "backend": "utf-8-sig",
-      "sha256": "c97e8979a49abba3149334508d362923a0a2ebfbe03a7913a88bcc90a74bd3dd",
+      "sha256": "2d3edc1a65584ab448464ef41aead753b548ab12ad6b182d1760c8a10492c947",
       "years": [
         "2024"
       ],
@@ -54,9 +54,9 @@
     },
     {
       "source_id": "S05",
-      "path": "sources/S05.jsonl",
+      "path": "sources/S05.json",
       "backend": "utf-8-sig",
-      "sha256": "0ea06cf87a621b955e970d144d6822cb8ba00fccea085dd98ef5d98ba8de407e",
+      "sha256": "40f00fa697d791af0c53bd9bce438d7d6005a5ecf6ccad281855392fae669361",
       "years": [
         "2024"
       ],
