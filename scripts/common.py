@@ -132,7 +132,7 @@ def bounded_json(obj, max_chars=3500):
 
 
 PLACEHOLDER = re.compile(
-    r"(?i)\b(?:todo|tbd|placeholder)\b|待填|待补充|占位|\[Sxx:|源ID:|\[\.\.\.\]")
+    r"(?i)\b(?:todo|tbd|placeholder)\b|待填|待补充|占位符|\[Sxx:|源ID:|\[\.\.\.\]")
 
 
 def has_placeholder(value):
