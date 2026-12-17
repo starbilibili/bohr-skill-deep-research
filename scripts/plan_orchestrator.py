@@ -1,5 +1,6 @@
 """Validate dependencies and execute each literal corpus query once per scope."""
-from common import parser, run, read, write, issues, unique, fingerprint, dumps
+from common import (parser, run, read, write, issues, unique, fingerprint, dumps,
+                    has_placeholder, error_details)
 from inspect_corpus import select
 
 
@@ -26,12 +27,17 @@ def main(a, log):
     data = read(a.work / "corpus_digest.json")
     digest = fingerprint(data)
     raw = read(a.plan or a.work / "research_plan.json")
-    nodes = raw["subquestions"]
+    if not isinstance(raw, dict):
+        raise ValueError("research_plan.json missing or not an object")
+    raw = {k: v for k, v in raw.items() if not str(k).startswith("_")}
+    nodes = raw.get("subquestions") or []
     order = waves(nodes)
     notes, errors = [], []
     for field in ("question", "scope", "inclusion", "exclusion"):
         if not raw.get(field):
             errors.append("Missing " + field)
+        elif has_placeholder(raw[field]):
+            errors.append(field + ": placeholder text, write real content")
     by_id = {n["id"]: n for n in nodes}
     cache, hits, requests = {}, {}, 0
     for wave, group in enumerate(order, 1):
@@ -40,6 +46,9 @@ def main(a, log):
             n["wave"] = wave
             if not all(n.get(k) for k in ("question", "target", "stop", "queries")):
                 errors.append(q + ": incomplete allocation")
+            for field in ("question", "target", "stop"):
+                if has_placeholder(n.get(field)):
+                    errors.append(q + ": placeholder " + field)
             n["depends_on"] = n.get("depends_on") or []
             scope = sorted(set(n.get("sources") or data["sources"]))
             if "sources" in n:
@@ -47,7 +56,9 @@ def main(a, log):
             if set(scope) - data["sources"].keys():
                 errors.append(q + ": unknown scope")
             hits[q] = []
-            for term in n["queries"]:
+            for term in n.get("queries") or []:
+                if has_placeholder(term):
+                    errors.append(q + ": placeholder query")
                 term = term.strip()
                 if not term:
                     errors.append(q + ": empty query")
@@ -80,11 +91,17 @@ def main(a, log):
                 searches=list(cache.values()), requested=requests, executed=len(cache),
                 deduplicated=requests-len(cache), digest=digest, **issues(errors, notes))
     write(a.work / "plan.json", plan)
-    return {k: plan[k] for k in ("waves", "schedule", "hits", "requested", "executed", "deduplicated",
-                                 "blocking_issues", "advisory_issues")}, 2 if errors else 0
+    result = {k: plan[k] for k in ("waves", "schedule", "hits", "requested", "executed",
+                                   "deduplicated", "blocking_issues", "advisory_issues")}
+    if a.json_errors:
+        result["error_details"] = error_details(
+            errors, "research_plan", "edit research_plan.json, rerun plan_orchestrator.py")
+    return result, 2 if errors else 0
 
 
 if __name__ == "__main__":
     p = parser(__doc__)
     p.add_argument("--plan", type=str)
+    p.add_argument("--json-errors", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
     raise SystemExit(run(main, p.parse_args()))

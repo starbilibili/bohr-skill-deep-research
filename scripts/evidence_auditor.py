@@ -1,6 +1,7 @@
 """Check screening, bounded quotations, conflict structure and synthesis links."""
 import re
-from common import parser, run, read, write, issues, fingerprint, quote_in_text, compact
+from common import (parser, run, read, write, issues, fingerprint, quote_in_text, compact,
+                    has_placeholder, error_details)
 
 DECISIONS = ("include", "exclude", "duplicate", "uncertain")
 KINDS = ("fact", "inference", "unknown")
@@ -9,7 +10,11 @@ VAGUE = {"尚存争议", "存在争议", "有待研究", "更多研究", "未知
 
 
 def substantive(value):
-    return isinstance(value, str) and len(value.strip()) >= 4 and value.strip(" 。.").lower() not in VAGUE
+    if not isinstance(value, str) or len(value.strip()) < 4:
+        return False
+    if value.strip(" 。.").lower() in VAGUE or has_placeholder(value):
+        return False
+    return not re.fullmatch(r"(?i)(?:todo|tbd|placeholder|待填|待补充|占位|xxx+)", value.strip())
 
 
 def citation_ok(ref, records, sources):
@@ -33,7 +38,7 @@ def citation_ok(ref, records, sources):
 
 def claim_line(c):
     links = ", ".join(x["anchor"] + ("–"+x["end_anchor"] if x.get("end_anchor") else "")
-                      for x in c["citations"])
+                      for x in c.get("citations") or [])
     return compact(f"- [{c['id']}] {c['text']} ({c['kind']}, {c['strength']}) [{links}]")
 
 
@@ -42,7 +47,7 @@ def audit(data, plan, payload):
     records = {r["record_id"]: r["source_id"] for r in data["records"]}
     questions = set(plan["hits"])
     screen, included, verified, reverse = {}, set(), [], {}
-    for row in payload["screening"]:
+    for row in payload.get("screening") or []:
         rid, decision = row["record_id"], row["decision"]
         if rid not in records or rid in screen:
             errors.append("Unknown or repeated screening: " + rid)
@@ -71,7 +76,7 @@ def audit(data, plan, payload):
     if not included:
         errors.append("Zero included records. Withhold synthesis.")
     ids, covered = {}, set()
-    for claim in payload["claims"]:
+    for claim in payload.get("claims") or []:
         prev = len(errors)
         cid, q = claim["id"], claim["subquestion"]
         if cid in ids or q not in questions or not re.fullmatch("C[0-9]+", cid):
@@ -82,7 +87,7 @@ def audit(data, plan, payload):
         for key in ("text", "rationale", "boundary"):
             if not substantive(claim.get(key)):
                 errors.append(cid + ": missing or vague " + key)
-        refs = claim["citations"]
+        refs = claim.get("citations") or []
         supports = set()
         for ref in refs:
             rid = ref["record_id"]
@@ -117,7 +122,8 @@ def audit(data, plan, payload):
             for cid in (left, right):
                 if ids[cid]["strength"] == "high" and not substantive(conflict.get("resolution_basis")):
                     errors.append(cid + ": unresolved conflict limits strength")
-            if {x["record_id"] for x in ids[left]["citations"]} == {x["record_id"] for x in ids[right]["citations"]}:
+            if {x["record_id"] for x in ids[left].get("citations") or []} == \
+                    {x["record_id"] for x in ids[right].get("citations") or []}:
                 errors.append(fid + ": identical evidence sets")
         seen.add(fid)
         for key in ("difference", "explanation", "adjudication", "residual"):
@@ -146,7 +152,7 @@ def audit(data, plan, payload):
                 errors.append(gid + ": gap " + key)
     if not payload.get("gaps") and not substantive(payload.get("no_gap_reason")):
         errors.append("Explain why no exclusion-based gap can be established")
-    if not payload.get("uncertainty"):
+    if not payload.get("uncertainty") or []:
         errors.append("State uncertainty")
     verified = [cid for cid in verified if not any(e.startswith(cid+":") for e in errors)]
     matrix = [dict(row, source_id=records.get(rid), claims=sorted(set(reverse.get(rid, []))))
@@ -158,17 +164,25 @@ def audit(data, plan, payload):
 
 def main(a, log):
     data, plan = [read(a.work / f) for f in ("corpus_digest.json", "plan.json")]
-    payload = read(a.payload or a.work / "evidence_payload.json")
+    payload = read(a.payload or a.work / "evidence_payload.json") or {}
     report = audit(data, plan, payload)
     report["payload"] = payload
+    if a.json_errors:
+        report["error_details"] = error_details(
+            report["blocking_issues"], "evidence_payload",
+            "edit evidence_payload.json, rerun evidence_auditor.py")
     write(a.work / "audit.json", report)
-    lines = [claim_line(c) for c in payload["claims"] if c["id"] in report["verified"]]
+    lines = [claim_line(c) for c in payload.get("claims") or [] if c["id"] in report["verified"]]
     write(a.work / "verified_claims_snippet.md", "\n".join(lines)+"\n")
-    return {k: report[k] for k in ("verified", "blocking_issues", "advisory_issues")}, (
-        2 if report["blocking_issues"] else 0)
+    result = {k: report[k] for k in ("verified", "blocking_issues", "advisory_issues")}
+    if a.json_errors:
+        result["error_details"] = report["error_details"]
+    return result, 2 if report["blocking_issues"] else 0
 
 
 if __name__ == "__main__":
     p = parser(__doc__)
     p.add_argument("--payload")
+    p.add_argument("--json-errors", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
     raise SystemExit(run(main, p.parse_args()))

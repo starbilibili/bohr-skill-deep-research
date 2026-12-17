@@ -1,6 +1,8 @@
 """Local synthetic smoke run. No downloads, writes only to a fresh temp directory."""
+import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,6 +42,9 @@ def compare(root, replay):
 
 
 def main():
+    ap = argparse.ArgumentParser(description="Replay the synthetic minimal case end to end.")
+    ap.add_argument("--keep-out", type=Path, help="copy work/ and output/ into DIR for inspection")
+    args = ap.parse_args()
     root = Path(tempfile.mkdtemp(prefix="synthesis-", dir="/tmp"))
     print("Demo directory", root, flush=True)
     work, out = root/"work", root/"output"
@@ -68,6 +73,22 @@ def main():
     if result["status"] != "complete" or dict(result, _example_notice=NOTICE) != json.loads(
             expected.read_text(encoding="utf-8")):
         raise SystemExit("Demo result diverged from synthetic snapshot")
+    plan = json.loads((work/"plan.json").read_text(encoding="utf-8"))
+    gate = json.loads((work/"gate_report.json").read_text(encoding="utf-8"))
+    decisions = [r["decision"] for r in result["evidence_matrix"]]
+    print("── 合成演示摘要（本地合成验证，非官方分数） ──")
+    print(f"status={result['status']} · 来源 {len(result['sources'])} / 记录 {len(result['evidence_matrix'])}"
+          f" · 纳入 {decisions.count('include')} 排除 {decisions.count('exclude')}"
+          f" 重复 {decisions.count('duplicate')}")
+    print(f"检索去重 {plan['requested']}→{plan['executed']} · 已核验结论 {len(result['claims'])}"
+          f" · 门禁 {sum(v == 'pass' for v in gate['gates'].values())}/7 通过")
+    print("产物: result.json · report.md · evidence_matrix.csv · subquestion_trace.csv"
+          " · tool_trace.json · final_reply_brief.md")
+    if args.keep_out:
+        args.keep_out.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(work, args.keep_out/"work", dirs_exist_ok=True)
+        shutil.copytree(out, args.keep_out/"output", dirs_exist_ok=True)
+        print("Kept artifacts in", args.keep_out)
     print(json.dumps(compare(root, replay)))
     print("PASS", NOTICE, out)
 

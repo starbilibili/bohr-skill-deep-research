@@ -1,6 +1,7 @@
 """Seven gates over actual exported files, upstream identities and claim coverage."""
 import re
-from common import parser, run, read, write, validate, fingerprint, issues, sha, set_status
+from common import (parser, run, read, write, validate, fingerprint, issues, sha, set_status,
+                    error_details)
 from evidence_auditor import audit
 from contract_compiler import linked, publish, csv_text, trace_rows
 
@@ -32,8 +33,10 @@ def main(a, log):
         "corpus_digest.json", "plan.json", "audit.json", "candidate.json")]
     payload, obj = review["payload"], candidate["result"]
     failures, notes = list(candidate["blocking_issues"]), list(candidate["advisory_issues"])
+    gates = {}
 
     def check(number, condition, message):
+        gates[f"gate_{number}"] = "pass" if condition else "fail"
         if not condition:
             failures.append(f"Gate {number}: {message}")
 
@@ -63,7 +66,10 @@ def main(a, log):
           "matrix or question trace mismatch")
     body = actual("report.md")
     missing = [c["id"] for c in payload["claims"] if not linked(body, c)]
-    check(5, not missing and body == candidate["report"], "report or claim links " + str(missing))
+    placeholders = re.findall(r"\[Sxx:pY:lZ\]|源ID:|\bTODO\b|\bTBD\b", body)
+    check(5, not missing and body == candidate["report"] and not placeholders,
+          "report or claim links " + str(missing) +
+          ("; placeholder text " + str(sorted(set(placeholders))) if placeholders else ""))
     try:
         rows = read(a.output / "tool_trace.json", [])
     except ValueError:
@@ -77,11 +83,25 @@ def main(a, log):
           bool(payload["uncertainty"]) and bool(actual("final_reply_brief.md")) and
           published in (obj, pending),
           "protocol, uncertainty or missing deliverable")
-    report = issues(failures, notes)
+    failed = sorted(int(k.split("_")[1]) for k, v in gates.items() if v == "fail")
+    if failed:
+        script = {1: "corpus_digest.py", 3: "evidence_auditor.py"}.get(
+            failed[0], "contract_compiler.py")
+        next_action = f"fix blocking_issues, rerun scripts/{script} and downstream steps"
+    else:
+        next_action = "all gates pass; deliver the output artifacts"
+    report = dict(issues(failures, notes), gates=gates, next_action=next_action)
+    if a.json_errors:
+        report["error_details"] = error_details(
+            report["blocking_issues"], "gate_report", next_action)
     write(a.work / "gate_report.json", report)
-    publish(a, candidate, report["blocking_issues"], data["schema"])
+    publish(a, candidate, report["blocking_issues"], data["schema"],
+            ctx=dict(data=data, plan=plan, audit=review))
     return report, 2 if failures else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(run(main, parser(__doc__).parse_args()))
+    p = parser(__doc__)
+    p.add_argument("--json-errors", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
+    raise SystemExit(run(main, p.parse_args()))

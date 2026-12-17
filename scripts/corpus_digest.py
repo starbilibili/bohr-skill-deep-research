@@ -1,9 +1,56 @@
 """Inventory real files first. Keep source identity distinct from screening units."""
 import re
 from common import (parser, run, read, write, extract, segments, sha, issues,
-                    fingerprint, contract, unique, dumps, set_status)
+                    fingerprint, contract, unique, dumps, schema_valid_partial)
 
 SUPPORTED = ".pdf .md .txt .json .jsonl .yaml .yml .csv .tsv .html .xml .bib .ris .rst .tex".split()
+AUTO_KEYS = {"case_id", "status", "sources", "subquestions", "searches",
+             "prospective_protocol", "evidence_matrix", "claims", "conflicts",
+             "gaps", "uncertainty", "change_records", "main_result"}
+
+
+def empty_shell(spec, depth=0):
+    if depth > 8 or not isinstance(spec, dict):
+        return ""
+    if spec.get("type") == "object" or "properties" in spec:
+        return {k: empty_shell(v, depth + 1)
+                for k, v in (spec.get("properties") or {}).items()}
+    return ""
+
+
+def skeletons(data, schema):
+    plan = dict(question="", scope="", inclusion="", exclusion="",
+                subquestions=[dict(id="Q1", question="", target="", depends_on=[],
+                                   queries=[], stop="")],
+                prospective_protocol=[dict(database="", query="", window="",
+                                           stop="", executed=False)],
+                _skeleton_guide=dict(
+                    note="Fill every empty string with real analysis of this corpus; keep no template text.",
+                    record_source_map={r["record_id"]: r["source_id"] for r in data["records"]},
+                    anchor_format="source_id:p<page>:l<line>, both 1-based"))
+    values = {}
+    props = schema.get("properties") or {}
+    for key in schema.get("required") or []:
+        spec = props.get(key)
+        if key not in AUTO_KEYS and isinstance(spec, dict) and (
+                spec.get("type") == "object" or "properties" in spec):
+            values[key] = empty_shell(spec)
+    payload = dict(
+        screening=[dict(record_id=r["record_id"], decision="", reason="",
+                        anchor="", quote="") for r in data["records"]],
+        claims=[dict(id="C01", subquestion="", text="", kind="", strength="",
+                     rationale="", boundary="",
+                     citations=[dict(record_id="", anchor="", quote="")])],
+        conflicts=[], gaps=[], no_conflict_reason="", no_gap_reason="",
+        synthesis="", uncertainty=[], change_records=[], contract_values=values,
+        _skeleton_guide=dict(
+            note="Only record_id values are prefilled. Write real decisions, anchors and verbatim quotes.",
+            record_source_map={r["record_id"]: r["source_id"] for r in data["records"]},
+            metadata_conflicts=data["conflicts"],
+            enums=dict(decision=["include", "exclude", "duplicate", "uncertain"],
+                       kind=["fact", "inference", "unknown"],
+                       strength=["low", "moderate", "high"])))
+    return plan, payload
 
 
 def inventory(case, names):
@@ -32,17 +79,20 @@ def main(a, log):
     notes, errors, sources, records, conflicts = [], [], {}, [], []
     schema = contract(case.get("output_contract"), notes)
 
-    def early_fields(obj):
-        if schema.get("additionalProperties") is not False:
-            return obj
-        return {k: v for k, v in obj.items() if k in schema["properties"] or k == "case_id"}
+    def write_partial(stage, error_list, note_list, source_list):
+        obj = schema_valid_partial(cid, schema, source_list,
+                                 error_list + note_list + ["Synthesis pending"],
+                                 [stage])
+        write(target, obj)
+        write(a.work / "partial_diagnostics.json", dict(
+            case_id=cid, stage=stage, sources=source_list,
+            **issues(error_list, note_list)))
+        return obj
 
-    early = dict(case_id=cid, sources=[], uncertainty=["Inventory pending"],
-                 change_records=["Started inventory"])
-    set_status(early, schema, partial=True)
     target = a.output / "result.json"
+    early = None
     if not target.exists():
-        write(target, early_fields(early))
+        early = write_partial("Started inventory", [], ["Inventory pending"], [])
     declared = inventory(case, {"sources", "materials", "documents", "papers", "files",
                                 "studies", "articles", "items", "corpus"})
     entries = inventory(case, {"records", "literature_records", "screening_records"})
@@ -155,13 +205,18 @@ def main(a, log):
                *[r["record_id"]+" → "+r["source_id"] for r in records],
                "## Blocking", *errors, "## Review", *notes, "## Contract", dumps(schema)]
     write(a.work / "corpus_summary.md", "\n".join(summary)+"\n")
-    if read(target) == early_fields(early):
-        early.update(sources=list(sources), uncertainty=errors+notes+["Synthesis pending"],
-                     change_records=["Inventory complete"], **issues(errors, notes))
-        write(target, early_fields(early))
+    plan_skeleton, payload_skeleton = skeletons(data, schema)
+    write(a.work / "research_plan_skeleton.json", plan_skeleton)
+    write(a.work / "evidence_payload_skeleton.json", payload_skeleton)
+    if early is not None and read(target) == early:
+        write_partial("Inventory complete", errors, notes, list(sources))
     return dict(sources=len(sources), records=len(records), digest=fingerprint(data),
+                skeletons=["research_plan_skeleton.json", "evidence_payload_skeleton.json"],
                 **issues(errors, notes)), 2 if errors else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(run(main, parser(__doc__).parse_args()))
+    p = parser(__doc__)
+    p.add_argument("--emit-skeleton", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
+    raise SystemExit(run(main, p.parse_args()))

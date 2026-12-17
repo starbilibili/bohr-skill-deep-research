@@ -1,44 +1,48 @@
 ## 好任务
 
-在提交包根目录复现合成案例。
+研究者、证据复核者与选题决策人在决定“一个方向是否值得继续投入”时，常面对同一类困境：
+同一研究多条记录、测量条件不一致、反例藏在表格与参考文献区。人工逐条回查九份材料往往要花数小时，
+一次错误的“平均结论”就会误导下一轮实验与预算。
+本 Skill 把多来源材料变成可复核的证据链：每项取舍挂靠原文，每个冲突保留双边。
+与 Bohrium 研究场景的接口：把 case.json、task.md 与材料放入 /input，即可复用同一套筛选与编译流程。
+
+在提交包根目录复现合成案例（Python 3.9+，纯标准库，离线可跑）：
 
 ```sh
 python3 -B examples/run_minimal_demo.py
 ```
 
-研究者要决定一项干预是否值得继续验证，常遇到同一研究多条记录、测量条件不同、反例藏在表格里的情况。
-如果只保留一个平均结论，复核者很难判断差异来自真实效果、筛选偏差还是根本没有量到目标结局。
-本 Skill 将问题拆成能分别查证的子问题，保留每项取舍所依据的原文。
-交付时，研究者可以从结论回到原句，也可以从一条被排除的材料看出下一步需要补什么证据。
-
 ## 好作品
 
-适合多来源综述、系统筛选、趋势分析与受约束选题。演示只需 Python 3.9+。
-正式运行由 Agent 阅读 case.json、task.md 和实际来源，按 SKILL.md 执行。
-脚本默认读取 /input，中间记录写入 /app/work，最后六份文件写入 /app/output。
+评委 3 分钟路径：跑上面一条命令 → 打开演示目录 output/report.md 找 [C01] 所在行 → 按行内锚点回查 examples/minimal_case/sources/S01.md 的原句
+→ 看 work/gate_report.json 的 gates 与 next_action。失败时 output/result.json 仍是完整 partial 候选，不会空壳覆写。
 
-1. 清点来源与记录，隔离参考文献区，核查错标，先保存部分进度。
-2. 明确对象、比较、时窗与纳排规则，按依赖安排检索，复用同范围的相同查询。
-3. 逐条记录筛选理由，核验逐字引句。将相反结论配对，写出裁决理由与剩余分歧。
-4. 把排除证据、实际检索词与后续验证连接起来，按原契约合并结构化结果。
-5. 跨文件核对七项条件。失败保留候选与原因，修复后可重跑。
+六份产物（output/）：result.json 契约结果 · report.md 综合判断与八张审计表 ·
+evidence_matrix.csv 逐记录纳排 · subquestion_trace.csv 子问题轨迹 ·
+tool_trace.json 参数/重试/回放轨迹 · final_reply_brief.md 决策简报（约 400 tokens 内）。
+七项门禁：来源版本、契约校验、证据复算、双表一致、报告句链、运行轨迹、交付完整性。
 
-result.json 保存契约结果，report.md 展示综合判断、计数表与依赖图。
-evidence_matrix.csv 和 subquestion_trace.csv 分别用于复查记录和子问题。
-tool_trace.json 记录参数、状态、重试和回放命令，final_reply_brief.md 提供交付摘要。
-按 README.md 可替换输入。schemas 提供字段结构，resources 提供判断规则与报告模板。
-所有脚本和合成材料随包提供，采用 MIT 许可。
+目录速览：SKILL.md 操作规程 · scripts/ 九个标准库脚本 · schemas/ 三份结构契约 · resources/ 判断规则与报告模板 · examples/ 合成案例与重放 · GITHUB_URL.txt 公开仓地址。
+
+三步替换自己的研究语料：1) 把你的 case.json、task.md 与材料放入 /input；2) 跑 corpus_digest.py --emit-skeleton，按安全骨架填 research_plan.json 与 evidence_payload.json；3) 依次跑 plan_orchestrator.py 至 consistency_auditor.py，取回六份产物。
+被其他 Skill 调用的最小接口（只读 /input，仅写 /app/work 与 /app/output）：
+
+```sh
+python3 -B "$S/scripts/corpus_digest.py" --input "$I" --work "$W" --output "$O" --emit-skeleton
+python3 -B "$S/scripts/plan_orchestrator.py" --input "$I" --work "$W" --output "$O"
+python3 -B "$S/scripts/consistency_auditor.py" --input "$I" --work "$W" --output "$O"
+```
+
+MIT 许可；安装、权限与故障恢复见 [README.md](README.md)，演示口径见 [examples/README.md](examples/README.md)。
 
 ## 好效果
 
-本地合成案例含九份来源、十条记录。两条记录指向同一文件，一条标签混入书目年份和 DOI。
-晴天与雨后观察的方向不同。短期屋面温差不足以回答长期室内舒适度问题。
-演示重放人工编写的计划、取证判断与草稿。每次在临时目录重新扫描、核验、编译并比对示例快照。
+**仅为本地合成验证，不代表官方测试集得分或排名。**
 
-对照固定提取行、请求和草稿。简单基线逐词扫描全文、保留参考区并直接使用草稿。
-Skill 组执行同范围去重、书目隔离与核验句补链。以下指标由演示末尾的 JSON 给出。
+差异化主张：把“排除式空白（挂靠被排除原文与实查词）＋结构化双边冲突裁决 CFxx＋结论/原句/锚点同行锁”固化为离线可复算门禁，而不是停留在文字描述。
+合成案例含九源十记录：两条记录指向同一文件，一条标签混入书目年份和 DOI。
 
-| 本地指标 | 简单基线 | Skill |
+| 本地合成指标（非官方分数） | 简单基线 | Skill |
 |---|---:|---:|
 | 执行扫描数 | 8 | 5 |
 | 重复扫描数 | 3 | 0 |
@@ -47,8 +51,17 @@ Skill 组执行同范围去重、书目隔离与核验句补链。以下指标�
 | 正文命中来源 | 9 | 9 |
 | 含原句与完整位置的结论 | 0 | 4 |
 
-句链要求同一行包含结论编号、原句和所有起始锚点。具体计数方式见 examples/README.md。
-本地回归通过 29/29 项，其中端到端 3 项、异常 5 项、包合规 4 项、对抗 17 项。
-六项比较指标独立复算通过 6/6 项。扫描次数减少 37.5%，本例命中正文集合保持不变。
-这些结果只衡量合成输入上的工程行为，不能推断模型质量提升、总耗时或正式成绩。
-正式三案与基础 Agent 对照由平台执行。未声称穷尽文献、完成实验或获得官方分数。
+可复算命令：`python3 -B examples/run_minimal_demo.py`（末尾 JSON 给出六项对照，独立复算 6/6）；
+`python3 -B scripts/self_check.py` 离线全链与合规自检。本地复算秒级完成，简报控制在 400 tokens 内。
+
+冲突保留反例（晴天 -3/-2/-1°C vs 雨后 +1/0°C）：
+
+```text
+基线：把五份文件直接平均成“降温 1°C”，或只写“尚存争议”，气象差异被抹平。
+Skill：CF01 保留“晴天降温，雨后持平或升温”的双边证据与机制解释，
+裁决“保留分层结果，不合并估计”，残余分歧“缺同楼跨天气重复测量”。
+若锚点缺失或伪造，Gate 5 退出 2，保留完整 status="partial" 候选与精确
+blocking_issues，简报直接给出首条修复提示，绝不以空壳覆写交付件。
+```
+
+以上只衡量合成输入上的工程行为，不声称模型质量提升、文献穷尽、实验完成或任何官方成绩。
