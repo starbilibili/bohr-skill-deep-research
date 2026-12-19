@@ -1,7 +1,8 @@
 """Inventory real files first. Keep source identity distinct from screening units."""
 import re
 from common import (parser, run, read, write, extract, segments, sha, issues,
-                    fingerprint, contract, unique, dumps, schema_valid_partial)
+                    fingerprint, contract, unique, dumps, schema_valid_partial,
+                    compile_final_reply_brief)
 
 SUPPORTED = ".pdf .md .txt .json .jsonl .yaml .yml .csv .tsv .html .xml .bib .ris .rst .tex".split()
 AUTO_KEYS = {"case_id", "status", "sources", "subquestions", "searches",
@@ -66,6 +67,52 @@ def inventory(case, names):
     return result
 
 
+def skeleton_hints(data, schema):
+    """Real corpus previews, record map, conflicts and contract summary for skeleton filling."""
+    props = schema.get("properties") or {} if isinstance(schema, dict) else {}
+    required = schema.get("required") or [] if isinstance(schema, dict) else []
+    previews = {}
+    for sid, src in data["sources"].items():
+        body = [r for r in src["segments"] if not r["in_references"]]
+        previews[sid] = [dict(anchor=r["anchor"], text=r["text"][:140]) for r in body[:2]]
+    return dict(
+        case_id=data["case_id"],
+        sources=[dict(source_id=sid, path=src["path"], lines=len(src["segments"]),
+                      years=src["years"], dois=src["dois"], preview=previews[sid])
+                 for sid, src in data["sources"].items()],
+        record_source_map={r["record_id"]: r["source_id"] for r in data["records"]},
+        records=[dict(record_id=r["record_id"], source_id=r["source_id"])
+                 for r in data["records"]],
+        metadata_conflicts=data["conflicts"],
+        required_contract_fields=sorted(required),
+        extra_required_contract_fields=sorted(set(required) - AUTO_KEYS),
+        enum_hints={k: v["enum"] for k, v in props.items()
+                    if isinstance(v, dict) and isinstance(v.get("enum"), list)},
+        contract_summary=dict(required=list(required),
+                              additionalProperties=schema.get("additionalProperties", True)
+                              if isinstance(schema, dict) else True),
+        plan_item_schemas=dict(
+            subquestion_item=dict(id="Q1", question="", target="", depends_on=[],
+                                  queries=[], stop=""),
+            protocol_item=dict(database="", query="", window="", stop="", executed=False)),
+        payload_item_schemas=dict(
+            screening_item=dict(record_id="R01", decision="", reason="", anchor="", quote=""),
+            claim_item=dict(id="C01", subquestion="", text="", kind="", strength="",
+                            rationale="", boundary="",
+                            citations=[dict(record_id="", anchor="", quote="")]),
+            conflict_item=dict(id="CF01", left="", right="", difference="", explanation="",
+                               adjudication="", residual=""),
+            gap_item=dict(id="G01", subquestion="", query="",
+                          exclusion=dict(record_id="", anchor="", quote=""),
+                          missing="", next_test="", boundary="")),
+        enums=dict(decision=["include", "exclude", "duplicate", "uncertain"],
+                   kind=["fact", "inference", "unknown"],
+                   strength=["low", "moderate", "high"]),
+        workflow_note=("Do NOT read $S/scripts/*.py source files. Fill $W/plan_skeleton.json "
+                       "and $W/payload_skeleton.json from these hints, then run "
+                       "skill_runner.py plan -> execute -> reconcile -> compile -> audit."))
+
+
 def metadata(rows):
     body = "\n".join(x["text"] for x in rows if not x["in_references"])
     return dict(years=unique(re.findall(r"\b(?:19|20)\d{2}\b", body)),
@@ -84,14 +131,24 @@ def main(a, log):
                                  error_list + note_list + ["Synthesis pending"],
                                  [stage])
         write(target, obj)
+        required = schema.get("required") or [] if isinstance(schema, dict) else []
+        computed = {"case_id", "status", "sources", "uncertainty", "change_records"}
         write(a.work / "partial_diagnostics.json", dict(
-            case_id=cid, stage=stage, sources=source_list,
+            case_id=cid, stage=stage, status="partial", sources=source_list,
+            uncomputed_required_fields=[k for k in required if k not in computed],
+            bootstrap_only=True,
             **issues(error_list, note_list)))
+        write(a.output / "final_reply_brief.md", compile_final_reply_brief(
+            status="partial", deliverables=["result.json"],
+            findings=[f"{stage}: {len(source_list)} sources indexed; evidence synthesis pending."],
+            warnings_or_gaps=(error_list + note_list)[:3],
+            next_cmd='python3 -B "$S/scripts/skill_runner.py" status --work "$W"'))
         return obj
 
     target = a.output / "result.json"
     early = None
-    if not target.exists():
+    if not ((a.work / "candidate.json").exists() and target.exists()) and (
+            a.bootstrap or not target.exists()):
         early = write_partial("Started inventory", [], ["Inventory pending"], [])
     declared = inventory(case, {"sources", "materials", "documents", "papers", "files",
                                 "studies", "articles", "items", "corpus"})
@@ -208,6 +265,7 @@ def main(a, log):
     plan_skeleton, payload_skeleton = skeletons(data, schema)
     write(a.work / "research_plan_skeleton.json", plan_skeleton)
     write(a.work / "evidence_payload_skeleton.json", payload_skeleton)
+    write(a.work / "skeleton_hints.json", skeleton_hints(data, schema))
     if early is not None and read(target) == early:
         write_partial("Inventory complete", errors, notes, list(sources))
     return dict(sources=len(sources), records=len(records), digest=fingerprint(data),
@@ -218,5 +276,6 @@ def main(a, log):
 if __name__ == "__main__":
     p = parser(__doc__)
     p.add_argument("--emit-skeleton", action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--bootstrap", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3200)
     raise SystemExit(run(main, p.parse_args()))

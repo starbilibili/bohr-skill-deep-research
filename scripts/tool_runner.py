@@ -23,9 +23,9 @@ def main(a, log):
             out, err, code, status = exc.stdout or b"", exc.stderr or b"", 124, "timeout"
         except OSError as exc:
             out, err, code, status = b"", str(exc).encode(), 127, "error"
-        path = base / f"{i}.stdout"
+        path = base / f"{i}.stdout.txt"
         write(path, out)
-        write(path.with_suffix(".stderr"), err)
+        write(base / f"{i}.stderr.txt", err)
         log.log("command", out, status, i, cmd, stdout=str(path), returncode=code,
                 timeout=a.timeout, stderr=err.decode(errors="replace")[:300])
         if not code:

@@ -6,11 +6,12 @@
 python3 -B examples/run_minimal_demo.py
 ```
 
-脚本创建新的 /tmp/synthesis-*，首行给出目录，末行 PASS 表示通过七项检查且结果与快照相符。
+脚本创建新的 /tmp/synthesis-*，首行给出目录，末行 PASS 表示通过八项门禁且结果与快照相符。
 中段打印人可读合成摘要（状态、分母、检索去重、门禁），倒数第二行仍是机器可读对照 JSON。
 加 `--keep-out DIR` 可把 work/ 与 output/ 复制到 DIR 供评委检阅，例如
 `python3 -B examples/run_minimal_demo.py --keep-out /tmp/demo-kept`。
-work 保存索引和审核记录，output 内有六份可检查产物。演示只写临时目录，便于保留多次运行进行比对。
+加 `--stdlib-only` 强制 S2_STDLIB_ONLY=1 纯标准库路径，核心结果哈希与默认模式比特一致。
+work 保存索引和审核记录，output 内有七份可检查产物（含 gate_report.json）。演示只写临时目录，便于保留多次运行进行比对。
 用 [任务](minimal_case/task.md) 和 [清单](minimal_case/case.json) 对照九份纯文本源。
 R01 的标签故意取自参考区，R10 再指向同一文件。S07 是室内证据缺口的近似反例。
 [重放输入](minimal_case_replay.json) 提供人工撰写的计划、取证判断和草稿，模拟 Agent 的中间工作。

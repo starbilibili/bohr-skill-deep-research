@@ -17,20 +17,20 @@ python3 -B examples/run_minimal_demo.py
 评委 3 分钟路径：跑上面一条命令 → 打开演示目录 output/report.md 找 [C01] 所在行 → 按行内锚点回查 examples/minimal_case/sources/S01.md 的原句
 → 看 work/gate_report.json 的 gates 与 next_action。失败时 output/result.json 仍是完整 partial 候选，不会空壳覆写。
 
-六份产物（output/）：result.json 契约结果 · report.md 综合判断与八张审计表 ·
+七份产物（output/）：result.json 契约结果 · report.md 综合判断与八张审计表 ·
 evidence_matrix.csv 逐记录纳排 · subquestion_trace.csv 子问题轨迹 ·
-tool_trace.json 参数/重试/回放轨迹 · final_reply_brief.md 决策简报（约 400 tokens 内）。
-七项门禁：来源版本、契约校验、证据复算、双表一致、报告句链、运行轨迹、交付完整性。
+tool_trace.json 参数/重试/回放轨迹 · gate_report.json 八门禁状态 · final_reply_brief.md 决策简报（≤400 tokens）。
+八项门禁：来源版本、契约校验、证据复算、双表一致、报告句链、运行轨迹、交付完整性、简报与状态刷新。
 
-目录速览：SKILL.md 操作规程 · scripts/ 九个标准库脚本 · schemas/ 三份结构契约 · resources/ 判断规则与报告模板 · examples/ 合成案例与重放 · GITHUB_URL.txt 公开仓地址。
+目录速览：SKILL.md 操作规程 · scripts/ 十个脚本与 harness_core/ Card A 底座 · schemas/ 三份结构契约 · resources/ 判断规则与报告模板 · examples/ 合成案例与重放 · GITHUB_URL.txt 公开仓地址。
 
-三步替换自己的研究语料：1) 把你的 case.json、task.md 与材料放入 /input；2) 跑 corpus_digest.py --emit-skeleton，按安全骨架填 research_plan.json 与 evidence_payload.json；3) 依次跑 plan_orchestrator.py 至 consistency_auditor.py，取回六份产物。
-被其他 Skill 调用的最小接口（只读 /input，仅写 /app/work 与 /app/output）：
+三步替换自己的研究语料：1) 把你的 case.json、task.md 与材料放入 /input；2) 跑 skill_runner.py plan --emit-skeleton，按 skeleton_hints.json 填 plan.json 与 payload.json；3) skill_runner.py run-auto 单命令取回七份产物，失败用 --resume-from 续跑。
+被其他 Skill 调用的单入口最小接口（只读 /input，仅写 /app/work 与 /app/output）：
 
 ```sh
-python3 -B "$S/scripts/corpus_digest.py" --input "$I" --work "$W" --output "$O" --emit-skeleton
-python3 -B "$S/scripts/plan_orchestrator.py" --input "$I" --work "$W" --output "$O"
-python3 -B "$S/scripts/consistency_auditor.py" --input "$I" --work "$W" --output "$O"
+python3 -B "$S/scripts/skill_runner.py" inventory --input "$I" --work "$W" --output "$O" --bootstrap
+python3 -B "$S/scripts/skill_runner.py" plan --input "$I" --work "$W" --output "$O" --emit-skeleton
+python3 -B "$S/scripts/skill_runner.py" run-auto --input "$I" --work "$W" --output "$O"
 ```
 
 MIT 许可；安装、权限与故障恢复见 [README.md](README.md)，演示口径见 [examples/README.md](examples/README.md)。

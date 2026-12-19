@@ -1,6 +1,7 @@
 """Local synthetic smoke run. No downloads, writes only to a fresh temp directory."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -44,7 +45,14 @@ def compare(root, replay):
 def main():
     ap = argparse.ArgumentParser(description="Replay the synthetic minimal case end to end.")
     ap.add_argument("--keep-out", type=Path, help="copy work/ and output/ into DIR for inspection")
+    ap.add_argument("--stdlib-only", action="store_true",
+                    help="force S2_STDLIB_ONLY=1 (stdlib PDF path, no optional backends)")
     args = ap.parse_args()
+    env = dict(os.environ)
+    if args.stdlib_only:
+        env["S2_STDLIB_ONLY"] = "1"
+    else:
+        env.pop("S2_STDLIB_ONLY", None)
     root = Path(tempfile.mkdtemp(prefix="synthesis-", dir="/tmp"))
     print("Demo directory", root, flush=True)
     work, out = root/"work", root/"output"
@@ -57,7 +65,7 @@ def main():
     def step(name, *args):
         cmd = [sys.executable, "-B", str(SCRIPTS/(name+".py")), "--input", str(HERE/"minimal_case"),
                "--work", str(work), "--output", str(out), *args]
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True, env=env)
 
     step("corpus_digest")
     step("plan_orchestrator")
@@ -81,7 +89,7 @@ def main():
           f" · 纳入 {decisions.count('include')} 排除 {decisions.count('exclude')}"
           f" 重复 {decisions.count('duplicate')}")
     print(f"检索去重 {plan['requested']}→{plan['executed']} · 已核验结论 {len(result['claims'])}"
-          f" · 门禁 {sum(v == 'pass' for v in gate['gates'].values())}/7 通过")
+          f" · 门禁 {sum(v == 'pass' for v in gate['gates'].values())}/8 通过")
     print("产物: result.json · report.md · evidence_matrix.csv · subquestion_trace.csv"
           " · tool_trace.json · final_reply_brief.md")
     if args.keep_out:

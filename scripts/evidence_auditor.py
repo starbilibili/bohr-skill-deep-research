@@ -1,7 +1,7 @@
 """Check screening, bounded quotations, conflict structure and synthesis links."""
 import re
 from common import (parser, run, read, write, issues, fingerprint, quote_in_text, compact,
-                    has_placeholder, error_details)
+                    has_placeholder, error_details, ErrorAccumulator)
 
 DECISIONS = ("include", "exclude", "duplicate", "uncertain")
 KINDS = ("fact", "inference", "unknown")
@@ -155,7 +155,8 @@ def audit(data, plan, payload):
     if not payload.get("uncertainty") or []:
         errors.append("State uncertainty")
     verified = [cid for cid in verified if not any(e.startswith(cid+":") for e in errors)]
-    matrix = [dict(row, source_id=records.get(rid), claims=sorted(set(reverse.get(rid, []))))
+    matrix = [dict({k: v for k, v in row.items() if k != "end_anchor" or v},
+                   source_id=records.get(rid), claims=sorted(set(reverse.get(rid, []))))
               for rid, row in screen.items()]
     return dict(verified=verified, matrix=matrix, **issues(errors, notes),
                 payload_sha256=fingerprint(payload), plan_sha256=fingerprint(plan),
@@ -168,9 +169,11 @@ def main(a, log):
     report = audit(data, plan, payload)
     report["payload"] = payload
     if a.json_errors:
-        report["error_details"] = error_details(
-            report["blocking_issues"], "evidence_payload",
-            "edit evidence_payload.json, rerun evidence_auditor.py")
+        acc = ErrorAccumulator("evidence_payload")
+        for message in report["blocking_issues"]:
+            acc.add("EVIDENCE_BLOCKED", str(message), path="$.evidence_payload",
+                    fix_hint="edit evidence_payload.json, rerun evidence_auditor.py")
+        report["error_details"] = acc.errors
     write(a.work / "audit.json", report)
     lines = [claim_line(c) for c in payload.get("claims") or [] if c["id"] in report["verified"]]
     write(a.work / "verified_claims_snippet.md", "\n".join(lines)+"\n")
@@ -184,5 +187,5 @@ if __name__ == "__main__":
     p = parser(__doc__)
     p.add_argument("--payload")
     p.add_argument("--json-errors", action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     raise SystemExit(run(main, p.parse_args()))

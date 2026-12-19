@@ -1,21 +1,31 @@
 """Validate dependencies and execute each literal corpus query once per scope."""
 from common import (parser, run, read, write, issues, unique, fingerprint, dumps,
-                    has_placeholder, error_details)
+                    has_placeholder, error_details, ErrorAccumulator)
 from inspect_corpus import select
 
 
-def waves(nodes):
+def waves(nodes, acc=None):
+    def fail(message):
+        if acc is None:
+            raise ValueError(message)
+        acc.add("PLAN_GRAPH", message, path="$.subquestions",
+                fix_hint="Give every subquestion a unique ID and acyclic known depends_on, then rerun.")
+
     graph = {n["id"]: set(n.get("depends_on") or []) for n in nodes}
     if len(graph) != len(nodes) or not nodes:
-        raise ValueError("Need unique nonempty question IDs")
+        fail("Need unique nonempty question IDs")
+        if not nodes:
+            return []
     for k, deps in graph.items():
         if deps - graph.keys():
-            raise ValueError(f"{k}: unknown dependencies {sorted(deps - graph.keys())}")
+            fail(f"{k}: unknown dependencies {sorted(deps - graph.keys())}")
+            graph[k] = deps & graph.keys()
     result, done = [], set()
     while graph:
         ready = sorted(k for k, deps in graph.items() if deps <= done)
         if not ready:
-            raise ValueError("DAG cycle: " + ", ".join(graph))
+            fail("DAG cycle: " + ", ".join(sorted(graph)))
+            break
         result.append(ready)
         done.update(ready)
         for k in ready:
@@ -31,13 +41,24 @@ def main(a, log):
         raise ValueError("research_plan.json missing or not an object")
     raw = {k: v for k, v in raw.items() if not str(k).startswith("_")}
     nodes = raw.get("subquestions") or []
-    order = waves(nodes)
+    acc = ErrorAccumulator("research_plan")
+    order = waves(nodes, acc)
     notes, errors = [], []
     for field in ("question", "scope", "inclusion", "exclusion"):
         if not raw.get(field):
             errors.append("Missing " + field)
         elif has_placeholder(raw[field]):
             errors.append(field + ": placeholder text, write real content")
+    if acc.has_errors:
+        errors.extend(acc.blocking_issues())
+        result = dict(waves=order, **issues(errors, notes))
+        if a.json_errors:
+            result["error_details"] = acc.errors + error_details(
+                [e for e in errors if e not in acc.blocking_issues()],
+                "research_plan", "edit research_plan.json, rerun plan_orchestrator.py")
+        write(a.work / "plan.json", dict(raw, waves=order, **issues(errors, notes),
+                                         error_details=result.get("error_details", [])))
+        return result, 2
     by_id = {n["id"]: n for n in nodes}
     cache, hits, requests = {}, {}, 0
     for wave, group in enumerate(order, 1):
@@ -103,5 +124,5 @@ if __name__ == "__main__":
     p = parser(__doc__)
     p.add_argument("--plan", type=str)
     p.add_argument("--json-errors", action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     raise SystemExit(run(main, p.parse_args()))

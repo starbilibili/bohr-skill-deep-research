@@ -12,6 +12,21 @@ import tempfile
 import time
 import unicodedata
 
+from harness_core.bounded_io import (
+    BRIEF_MAX_CHARS, BRIEF_MAX_TOKENS, HARD_MAX_CHARS,
+    compile_final_reply_brief, estimate_tokens, md_bullets, md_table,
+    paginate_items, truncate_text_bounded,
+)
+from harness_core.bootstrap_skeleton import has_placeholder_guard
+from harness_core.common_schema import (
+    build_schema_placeholder, deref, property_specs, prune_closed,
+    schema_choices, status_of, validate_against_contract, with_status,
+)
+from harness_core.error_accumulator import AccumulatedValidationError, ErrorAccumulator
+
+SKILL_ROOT = Path(__file__).resolve().parents[1]
+FALLBACK_SCHEMA_PATH = SKILL_ROOT / "schemas" / "result_fallback.schema.json"
+
 
 def read(path, default=None):
     path = Path(path)
@@ -29,6 +44,7 @@ def write(path, obj):
         obj if isinstance(obj, str) else dumps(obj) + "\n").encode()
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         f.write(data)
+    os.chmod(f.name, 0o644)
     os.replace(f.name, path)
 
 
@@ -57,7 +73,8 @@ def issues(blocking=(), advisory=()):
 
 class TraceLogger:
     def __init__(self, work):
-        self.path = work / "tool_trace.jsonl"
+        self.path = work / "tool_trace.json"
+        self.legacy_path = work / "tool_trace.jsonl"
         work.mkdir(parents=True, exist_ok=True)
 
     def log(self, tool, data, status="ok", attempt=1, params=None, **extra):
@@ -66,13 +83,18 @@ class TraceLogger:
                    status=status, attempt=attempt, retries=attempt-1, timestamp=time.time(),
                    cwd=os.getcwd(), replay_cmd=shlex.join(argv),
                    sha256=sha(data), bytes=len(data), **extra)
-        with self.path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        rows = self.rows()
+        rows.append(row)
+        write(self.path, rows)
 
     def rows(self):
-        if not self.path.exists():
-            return []
-        return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+        if self.path.exists():
+            data = read(self.path, [])
+            return data if isinstance(data, list) else []
+        if self.legacy_path.exists():
+            return [json.loads(line) for line in
+                    self.legacy_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return []
 
 
 def run(main, args):
@@ -98,7 +120,7 @@ def run(main, args):
     return code
 
 
-def bounded_json(obj, max_chars=3500):
+def bounded_json(obj, max_chars=HARD_MAX_CHARS):
     """Shrink a result to valid JSON within max_chars; full data stays on disk."""
     if not max_chars or max_chars <= 0 or len(dumps(obj)) <= max_chars:
         return obj
@@ -136,7 +158,15 @@ PLACEHOLDER = re.compile(
 
 
 def has_placeholder(value):
-    return isinstance(value, str) and bool(PLACEHOLDER.search(value))
+    return isinstance(value, str) and (
+        bool(PLACEHOLDER.search(value)) or bool(has_placeholder_guard(value)))
+
+
+def fallback_schema():
+    try:
+        return read(FALLBACK_SCHEMA_PATH, {}) or {}
+    except (OSError, ValueError):
+        return {}
 
 
 def error_details(errors, scope, fix_hint):
@@ -163,58 +193,36 @@ def _resolve_ref(ref, root):
 
 def _partial_value(spec, root=None, depth=0):
     """Type-legal placeholder for a required key; never invents a success status."""
-    if depth > 12 or not isinstance(spec, dict) or not spec:
-        return None
-    if "$ref" in spec:
-        target = _resolve_ref(spec["$ref"], root or spec)
-        if isinstance(target, dict) and target is not spec:
-            return _partial_value(target, root, depth + 1)
-    types = spec.get("type", [])
-    types = types if isinstance(types, list) else [types]
-    if spec.get("nullable") is True or "null" in types:
-        return None
-    if "const" in spec:
-        return spec["const"]
-    if isinstance(spec.get("enum"), list) and spec["enum"]:
-        return spec["enum"][0]
-    kind = next((t for t in types if isinstance(t, str) and t in TYPES and t != "null"), None)
-    if kind == "object":
-        props = spec.get("properties", {})
-        return {k: _partial_value(props.get(k, {}), root, depth + 1)
-                for k in spec.get("required") or []}
-    if kind == "array":
-        bound = spec.get("minItems")
-        count = bound if isinstance(bound, int) and not isinstance(bound, bool) else 0
-        return [_partial_value(spec.get("items", {}), root, depth + 1) for _ in range(max(0, count))]
-    if kind == "boolean":
-        return False
-    if kind in ("number", "integer"):
-        return 0
-    if kind == "string":
-        text = "Partial: inventory complete; synthesis pending"
-        bound = spec.get("minLength")
-        if isinstance(bound, int) and not isinstance(bound, bool) and bound > len(text):
-            text += " " + "pending " * ((bound - len(text)) // 8 + 1)
-        return text
-    for branch in spec.get("anyOf") or spec.get("oneOf") or []:
-        if isinstance(branch, dict) and branch.get("type") != "null":
-            return _partial_value(branch, root, depth + 1)
-    return None
+    return build_schema_placeholder(spec, root if root is not None else spec, depth)
 
 
 def schema_valid_partial(cid, schema, sources, uncertainty, change_records):
     """Build a contract-valid partial result for early or interrupted publication."""
     schema = schema if isinstance(schema, dict) else {}
-    props = schema.get("properties", {})
-    closed = schema.get("additionalProperties") is False
+    groups = schema_choices(schema, schema)
+    group = groups[0] if groups else []
+    for candidate in groups:
+        if any("partial" in (s.get("properties", {}).get("status", {}).get("enum") or [])
+               for s in candidate):
+            group = candidate
+            break
+    props, required_keys, closed = {}, [], False
+    for spec in group:
+        props.update(spec.get("properties") or {})
+        required_keys.extend(spec.get("required") or [])
+        closed = closed or spec.get("additionalProperties") is False \
+            or spec.get("unevaluatedProperties") is False
     base = dict(case_id=cid, sources=sources, uncertainty=uncertainty,
                 change_records=change_records)
     obj = {k: v for k, v in base.items() if not closed or k in props}
     set_status(obj, schema, partial=True)
-    required = schema.get("required") or []
+    required = unique(required_keys)
     for key in required:
         if key not in obj:
-            obj[key] = _partial_value(props.get(key, {}), schema)
+            specs = list(property_specs(schema, key))
+            spec = {"allOf": specs} if len(specs) > 1 else (
+                specs[0] if specs else props.get(key, {}))
+            obj[key] = build_schema_placeholder(spec, schema)
     for key in list(obj):
         if key in props and validate(obj[key], props[key], [], key, schema):
             if key in required:
@@ -222,7 +230,7 @@ def schema_valid_partial(cid, schema, sources, uncertainty, change_records):
             else:
                 del obj[key]
     if closed:
-        obj = {k: v for k, v in obj.items() if k in props}
+        obj = prune_closed(obj, schema, schema)
     return obj
 
 
@@ -263,11 +271,18 @@ def recover(args, reason):
 
 def set_status(obj, schema, partial=False):
     """Use the contract's spelling for each publication stage."""
-    props = schema.get("properties", {})
-    if schema.get("additionalProperties") is False and "status" not in props:
+    schema = schema if isinstance(schema, dict) else {}
+    specs = list(property_specs(schema, "status"))
+    if schema.get("additionalProperties") is False and not specs:
         obj.pop("status", None)
         return
-    choices = props.get("status", {}).get("enum")
+    choices = []
+    for spec in specs:
+        for group in schema_choices(spec, schema):
+            for node in group:
+                if isinstance(node.get("enum"), list):
+                    choices.extend(node["enum"])
+    choices = choices or None
     if not partial and "status" in obj:
         supplied = obj["status"]
         if choices is not None and supplied in choices:
@@ -286,12 +301,15 @@ def set_status(obj, schema, partial=False):
             # Never publish a success value when no pending state is representable.
             obj.pop("status", None)
             return
-    obj["status"] = aliases[0]
+    canonical = status_of(schema, not partial)
+    obj["status"] = canonical if canonical is not None else aliases[0]
 
 
 def downgrade(obj, failures, schema):
     set_status(obj, schema, partial=True)
-    if schema.get("additionalProperties") is not False or "blocking_issues" in schema["properties"]:
+    schema = schema if isinstance(schema, dict) else {}
+    if schema.get("additionalProperties") is not False or any(
+            property_specs(schema, "blocking_issues")):
         obj["blocking_issues"] = unique(list(obj.get("blocking_issues") or []) + failures)
 
 
@@ -406,7 +424,17 @@ TYPES = {"array": list, "object": dict, "string": str, "integer": int,
 ANNOTATIONS = {"type", "description", "title", "nullable", "required", "properties",
                "additionalProperties", "items", "enum", "const", "default", "examples",
                "$schema", "$id", "minItems", "minLength", "minimum", "maximum",
-               "$defs", "definitions", "$ref", "anyOf", "oneOf", "allOf"}
+               "$defs", "definitions", "$ref", "anyOf", "oneOf", "allOf",
+               "unevaluatedProperties", "unevaluatedItems", "patternProperties",
+               "dependentRequired", "dependentSchemas", "propertyNames",
+               "minProperties", "maxProperties", "if", "then", "else", "not",
+               "contains", "minContains", "maxContains", "prefixItems",
+               "uniqueItems", "maxItems", "maxLength", "pattern", "multipleOf",
+               "exclusiveMinimum", "exclusiveMaximum", "format", "$comment"}
+COMBINATORS = ("allOf", "anyOf", "oneOf", "not", "if", "then", "else",
+               "unevaluatedProperties", "unevaluatedItems", "patternProperties",
+               "dependentRequired", "dependentSchemas", "propertyNames",
+               "minProperties", "maxProperties")
 WRAPS = ("output_contract", "result.json", "schema", "json_schema", "result_schema",
          "output_schema", "contract", "result", "output", "response_format", "structure",
          "result_json", "response_schema", "result_json_schema")
@@ -414,9 +442,11 @@ WRAPS = ("output_contract", "result.json", "schema", "json_schema", "result_sche
 
 def contract(raw, notes):
     """Return a normalized object schema. Preserve prose for human review."""
+    if isinstance(raw, bool):
+        return raw
     if not raw:
         notes.append("No contract supplied. Using fallback.")
-        return {}
+        return fallback_schema()
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
@@ -452,6 +482,10 @@ def contract(raw, notes):
                 return inner
         if "text_spec" in raw:
             return contract(str(raw["text_spec"]), notes)
+    if not any(k in raw for k in ("properties", "fields", "required_fields")) and any(
+            k in raw for k in ("allOf", "anyOf", "oneOf", "$ref", "if", "not",
+                               "unevaluatedProperties")):
+        return dict(raw)
     props = raw.get("properties", raw.get("fields", raw.get("required_fields")))
     if isinstance(props, list):
         props = contract(props, notes).get("properties", {})
@@ -479,6 +513,9 @@ def contract(raw, notes):
         required = list(props)
     out = dict(type="object", properties=props, required=required,
                additionalProperties=raw.get("additionalProperties", True))
+    for k in COMBINATORS:
+        if k in raw:
+            out[k] = raw[k]
     for k in ("$defs", "definitions"):
         if k in raw and isinstance(raw[k], dict):
             out[k] = {name: shape(v, notes, name) for name, v in raw[k].items()}
@@ -525,72 +562,44 @@ def shape(spec, notes, key):
     return out
 
 
+def validate_details(value, spec, notes=None, root=None):
+    """Structured Draft 2020-12 errors; unresolved $ref fails closed."""
+    if spec is None:
+        spec = {}
+    try:
+        return validate_against_contract(
+            value, spec, notes,
+            root_schema=root if root is not None else spec, return_details=True)
+    except (ValueError, KeyError, TypeError, IndexError, RecursionError) as exc:
+        return [dict(code="SCHEMA_REF_UNRESOLVED", path="$",
+                     message=f"$: unresolved or invalid $ref ({exc}); validation fails closed",
+                     fix_hint="Repair the $ref target in the contract, then re-validate.")]
+
+
 def validate(value, spec, notes, path="$", root=None):
-    root = root if root is not None else spec
-    if isinstance(spec, bool):
-        return [] if spec else [f"{path}: disallowed by false schema"]
-    if not isinstance(spec, dict):
-        return []
-    if "$ref" in spec:
-        target = _resolve_ref(spec["$ref"], root)
-        if target is None:
-            notes.append(f"{path}: unresolved $ref {spec['$ref']}")
-            return []
-        merged = dict(target) if isinstance(target, dict) else target
-        if isinstance(merged, dict):
-            merged.update({k: v for k, v in spec.items() if k != "$ref"})
-        return validate(value, merged, notes, path, root)
-    types = spec.get("type", [])
-    types = types if isinstance(types, list) else [types]
-    if value is None and (spec.get("nullable") is True or "null" in types):
-        return []
-    known = [t for t in types if isinstance(t, str) and t in TYPES]
-    if len(known) != len(types):
-        notes.append(f"{path}: unknown type {types}")
-    if known and not any(isinstance(value, TYPES[t]) and
-                         not (type(value) is bool and t in ("number", "integer")) for t in known):
-        return [f"{path}: expected {types}"]
-    errors = []
-    for branch in ("anyOf", "oneOf", "allOf"):
-        subs = spec.get(branch)
-        if not isinstance(subs, list) or not subs:
-            continue
-        passes = [not validate(value, sub, notes, path, root) for sub in subs]
-        if branch == "anyOf" and not any(passes):
-            errors.append(path + ": anyOf mismatch")
-        if branch == "oneOf" and sum(passes) != 1:
-            errors.append(path + ": oneOf mismatch")
-        if branch == "allOf" and not all(passes):
-            errors.append(path + ": allOf mismatch")
-    if ("enum" in spec and value not in spec["enum"]) or ("const" in spec and value != spec["const"]):
-        errors.append(path + ": enum/const mismatch")
-    if isinstance(value, dict):
-        props = spec.get("properties", {})
-        req = spec.get("required", [])
-        for k in req if isinstance(req, list) else []:
-            if k not in value:
-                errors.append(f"{path}.{k}: missing")
-        for k, v in value.items():
-            if k in props:
-                errors.extend(validate(v, props[k], notes, path+"."+k, root))
-            elif spec.get("additionalProperties") is False:
-                errors.append(f"{path}.{k}: unexpected")
-    if isinstance(value, list):
-        bound = spec.get("minItems", 0)
-        if isinstance(bound, (int, float)) and not isinstance(bound, bool) and len(value) < bound:
-            errors.append(path + ": minItems")
-        for i, v in enumerate(value):
-            errors.extend(validate(v, spec.get("items", {}), notes, f"{path}[{i}]", root))
-    if isinstance(value, str):
-        bound = spec.get("minLength", 0)
-        if isinstance(bound, (int, float)) and not isinstance(bound, bool) and len(value) < bound:
-            errors.append(path + ": minLength")
-    if type(value) in (int, float):
-        low, high = spec.get("minimum", value), spec.get("maximum", value)
-        if not isinstance(low, (int, float)) or isinstance(low, bool):
-            low = value
-        if not isinstance(high, (int, float)) or isinstance(high, bool):
-            high = value
-        if not low <= value <= high:
-            errors.append(path + ": range")
-    return errors
+    return [d["message"] for d in validate_details(value, spec, notes, root)]
+
+
+def refresh_complete_diagnostics(work, case_id, sources=()):
+    write(work / "partial_diagnostics.json", dict(
+        case_id=case_id, status="complete", stage="audit", sources=list(sources),
+        uncomputed_required_fields=[], bootstrap_only=False,
+        blocking_issues=[], advisory_issues=[]))
+
+
+def mark_state_complete(work, input_dir, output_dir, case_id):
+    from harness_core.skill_runner import STEPS, StateManager
+    manager = StateManager(Path(work))
+    state = manager.init_or_load(skill_dir=SKILL_ROOT, input_dir=Path(input_dir),
+                                 output_dir=Path(output_dir), case_id=case_id)
+    state["completed_steps"] = list(STEPS)
+    manager.save(state)
+    manager.record_step_ok("audit", status="complete", case_id=case_id,
+                           artifacts={"gate_report": "gate_report.json"})
+
+
+def mark_state_failed(work, step, acc):
+    from harness_core.skill_runner import StateManager
+    manager = StateManager(Path(work))
+    if manager.exists():
+        manager.record_step_fail(step, acc)
